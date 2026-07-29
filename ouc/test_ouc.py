@@ -222,6 +222,18 @@ def test_install_completion_outputs_snippet() -> None:
   assert "ouc ls --names" in out
 
 
+def test_ls_names_survives_broken_pipe() -> None:
+  """`ouc ls --names | head -0` (closes pipe early) must not leak a traceback."""
+  import subprocess
+  r = subprocess.run(
+    "python -m ouc.ouc ls --names | head -0",
+    shell=True, capture_output=True, text=True, check=False,
+    cwd=str(Path(__file__).parent.parent),
+  )
+  assert "BrokenPipeError" not in r.stderr, f"traceback leaked: {r.stderr}"
+  assert "Traceback" not in r.stderr, f"traceback leaked: {r.stderr}"
+
+
 def main() -> int:
   tests = [
     test_parse_models,
@@ -230,6 +242,7 @@ def main() -> int:
     test_ls_names,
     test_ls_enhanced_merge,
     test_ls_wraps_long_usecase_at_60,
+    test_ls_names_survives_broken_pipe,
     test_cli_argparse,
     test_install_completion_outputs_snippet,
   ]

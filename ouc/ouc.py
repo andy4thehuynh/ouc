@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -225,40 +226,52 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-  parser = build_parser()
-  args = parser.parse_args(argv)
-  cmd = args.cmd
+  # ponytail: restore default SIGPIPE so `ouc ls --names | head` dies quietly
+  # like C tools do, instead of a Python BrokenPipeError traceback. Recipe
+  # straight from CPython docs. Covers all subcommands — completion under
+  # fzf closes pipes early and without this ouc leaks a traceback.
+  signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+  try:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cmd = args.cmd
 
-  if cmd is None:
-    # No-arg form = enhanced listing (alias of `ouc ls`).
-    list_models(names_only=False)
+    if cmd is None:
+      # No-arg form = enhanced listing (alias of `ouc ls`).
+      list_models(names_only=False)
+      return 0
+
+    if cmd == "ls":
+      list_models(names_only=args.names)
+      return 0
+
+    if cmd == "show":
+      if not args.model:
+        parser.error("show requires a model name")
+      show_usecase(args.model)
+      return 0
+
+    if cmd == "set":
+      save_usecase(args.model, " ".join(args.text))
+      print(f"saved: {args.model} -> {' '.join(args.text)}")
+      return 0
+
+    if cmd == "rm":
+      rm_usecase(args.model)
+      return 0
+
+    if cmd == "install-completion":
+      install_completion()
+      return 0
+
+    parser.print_help()
     return 0
-
-  if cmd == "ls":
-    list_models(names_only=args.names)
+  except BrokenPipeError:
+    # Python flushes stdio on exit; redirect remaining output to devnull
+    # to avoid another BrokenPipeError at shutdown.
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, sys.stdout.fileno())
     return 0
-
-  if cmd == "show":
-    if not args.model:
-      parser.error("show requires a model name")
-    show_usecase(args.model)
-    return 0
-
-  if cmd == "set":
-    save_usecase(args.model, " ".join(args.text))
-    print(f"saved: {args.model} -> {' '.join(args.text)}")
-    return 0
-
-  if cmd == "rm":
-    rm_usecase(args.model)
-    return 0
-
-  if cmd == "install-completion":
-    install_completion()
-    return 0
-
-  parser.print_help()
-  return 0
 
 
 if __name__ == "__main__":
