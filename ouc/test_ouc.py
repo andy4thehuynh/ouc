@@ -148,6 +148,49 @@ def test_ls_enhanced_merge() -> None:
       ouc.ollama_ls_raw = orig
 
 
+def test_ls_wraps_long_usecase_at_60() -> None:
+  orig = ouc.ollama_ls_raw
+  long_text = (
+    "Google's newest architecture tier. While lighter parameter-wise, "
+    "it punches far above its weight class for direct, inline "
+    "instruction-following and system-prompt adherence."
+  )
+  ouc.ollama_ls_raw = lambda: SAMPLE_OLLAMA_LS
+  with tempfile.TemporaryDirectory() as tmp:
+    make_conn(tmp)
+    ouc.save_usecase("gemma4:31b-cloud", long_text)
+    try:
+      import io
+      buf = io.StringIO()
+      saved = sys.stdout
+      sys.stdout = buf
+      try:
+        ouc.list_models(names_only=False)
+      finally:
+        sys.stdout = saved
+      out = buf.getvalue()
+      lines = out.splitlines()
+      gemma_lines = [ln for ln in lines if "gemma4:31b-cloud" in ln or (
+        ln.startswith(" " * len("gemma4:31b-cloud")) and ln.strip()
+      )]
+      # First line carries the name, subsequent lines are continuation (blank name col)
+      assert any(ln.startswith("gemma4:31b-cloud") for ln in gemma_lines), "no name-prefixed line"
+      # Every wrapped usecase line must be <= 60 chars (excluding the name column padding)
+      name_w = len("qwen3-coder:480b-cloud")
+      for ln in gemma_lines:
+        use_part = ln[name_w + 2:]
+        assert len(use_part) <= 60, f"line exceeds 60-char wrap: {use_part!r} (len={len(use_part)})"
+      # The concatenated usecase text contains all original word roots
+      # (textwrap may split on hyphens, so compare on alnum tokens)
+      reconstructed = " ".join(ln[name_w + 2:] for ln in gemma_lines)
+      import re
+      orig_tokens = [t for t in re.findall(r"[A-Za-z0-9']+", long_text)]
+      got_tokens = [t for t in re.findall(r"[A-Za-z0-9']+", reconstructed)]
+      assert orig_tokens == got_tokens, f"wrap lost text: {reconstructed!r}"
+    finally:
+      ouc.ollama_ls_raw = orig
+
+
 def test_cli_argparse() -> None:
   p = ouc.build_parser()
   a = p.parse_args(["ls", "--names"])
@@ -186,6 +229,7 @@ def main() -> int:
     test_set_show_rm,
     test_ls_names,
     test_ls_enhanced_merge,
+    test_ls_wraps_long_usecase_at_60,
     test_cli_argparse,
     test_install_completion_outputs_snippet,
   ]

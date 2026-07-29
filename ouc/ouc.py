@@ -11,9 +11,30 @@ import os
 import sqlite3
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 DB_PATH = Path(os.environ.get("OUC_DB", Path.home() / ".local/share/ouc/usecases.db"))
+
+# ponytail: minimal ANSI, auto-gated by TTY + NO_COLOR. No deps, no config.
+# Pipes/redirects get plain text automatically. Honors https://no-color.org.
+_ANSI = {
+  "dim": "\033[2m",
+  "bold": "\033[1m",
+  "cyan": "\033[36m",
+  "reset": "\033[0m",
+}
+
+
+def _color_on() -> bool:
+  return sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+
+def _c(name: str, text: str) -> str:
+  """Wrap text in an ANSI code if colors are enabled, else pass through."""
+  if not _color_on():
+    return text
+  return f"{_ANSI[name]}{text}{_ANSI['reset']}"
 
 # ponytail: keyword dict, O(fragments) scan. Swap for a smarter matcher
 # (embeddings, LLM call) if suggestions miss.
@@ -98,18 +119,24 @@ def list_models(names_only: bool = False) -> None:
     return
   # Enhanced table: NAME + USECASE only. Drop ID/SIZE/MODIFIED — ponytail:
   # user wants models + use cases, the rest is noise from `ollama ls`.
+  USECASE_WRAP = 60  # ponytail: hard wrap; bump if terminal width demands it.
   conn = db_connect()
   tags = dict(conn.execute("SELECT model_name, usecase FROM usecases").fetchall())
   conn.close()
   if not names:
     return
   name_w = max(len(n) for n in names + ["NAME"])
-  use_w = max((len(t) for t in tags.values()), default=0)
-  use_w = max(use_w, len("USECASE"))
-  print(f"{'NAME':<{name_w}}  {'USECASE'}")
+  header = f"{'NAME':<{name_w}}  USECASE"
+  print(_c("dim", header))
   for name in names:
     tag = tags.get(name, "-")
-    print(f"{name:<{name_w}}  {tag}")
+    is_tagged = tag != "-"
+    wrapped = textwrap.wrap(tag, USECASE_WRAP) or ["-"]
+    for i, line in enumerate(wrapped):
+      prefix = name if i == 0 else ""
+      styled_prefix = _c("bold", f"{prefix:<{name_w}}")
+      styled_line = _c("cyan", line) if is_tagged else _c("dim", line)
+      print(f"{styled_prefix}  {styled_line}")
 
 
 def show_usecase(model: str) -> None:
