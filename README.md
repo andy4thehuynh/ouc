@@ -16,6 +16,7 @@ pip install -e .
 | `ouc` | enhanced `ollama ls` + USECASE column |
 | `ouc ls` | same as above |
 | `ouc ls --models` | bare model names (for completion/scripts) |
+| `ouc ls --usecases` | bare catalog of 40 common use cases |
 | `ouc show <model>` | print use case; auto-suggests if missing |
 | `ouc set <model> <text...>` | set/overwrite use case |
 | `ouc rm <model>` | remove use case (idempotent) |
@@ -36,7 +37,7 @@ ouc install-completion >> ~/.bashrc
 exec bash
 ```
 
-Now `ouc <TAB>` shows verbs, and `ouc set <TAB>` (or `rm`/`show`/`ls`) opens fzf with model names — up/down to select, type to filter.
+Now `ouc <TAB>` shows verbs, and `ouc set <TAB>` (or `rm`/`show`/`ls`) opens fzf with model names — up/down to select, type to filter. After the model name, `ouc set <model> <TAB>` opens a second fzf picker over a 40-item use-case catalog.
 
 ## Storage
 

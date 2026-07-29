@@ -195,6 +195,8 @@ def test_cli_argparse() -> None:
   p = ouc.build_parser()
   a = p.parse_args(["ls", "--models"])
   assert a.cmd == "ls" and a.models is True
+  a = p.parse_args(["ls", "--usecases"])
+  assert a.cmd == "ls" and a.usecases is True
   a = p.parse_args(["set", "m1", "some", "use", "case"])
   assert a.cmd == "set" and a.model == "m1" and a.text == ["some", "use", "case"]
   a = p.parse_args(["rm", "m1"])
@@ -220,6 +222,14 @@ def test_install_completion_outputs_snippet() -> None:
   assert "_ouc_complete" in out
   assert "complete -F _ouc_complete" in out
   assert "ouc ls --models" in out
+  assert "ouc ls --usecases" in out
+  assert 'COMP_CWORD" -eq 3' in out
+
+
+def test_use_cases_constant_is_40_and_sorted() -> None:
+  assert len(ouc.USE_CASES) == 40, f"USE_CASES has {len(ouc.USE_CASES)} entries, expected 40"
+  assert ouc.USE_CASES == sorted(ouc.USE_CASES), "USE_CASES must be alphabetized for fzf browsing"
+  assert all(isinstance(u, str) and u.strip() for u in ouc.USE_CASES), "no empty/blank entries"
 
 
 def test_ls_names_survives_broken_pipe() -> None:
@@ -234,6 +244,21 @@ def test_ls_names_survives_broken_pipe() -> None:
   assert "Traceback" not in r.stderr, f"traceback leaked: {r.stderr}"
 
 
+def test_main_ls_usecases_prints_catalog() -> None:
+  """`ouc ls --usecases` prints USE_CASES one per line, nothing else."""
+  import io
+  buf = io.StringIO()
+  saved = sys.stdout
+  sys.stdout = buf
+  try:
+    rc = ouc.main(["ls", "--usecases"])
+  finally:
+    sys.stdout = saved
+  out = buf.getvalue()
+  assert rc == 0
+  assert out == "".join(f"{u}\n" for u in ouc.USE_CASES), f"output mismatch: {out!r}"
+
+
 def main() -> int:
   tests = [
     test_parse_models,
@@ -243,6 +268,8 @@ def main() -> int:
     test_ls_enhanced_merge,
     test_ls_wraps_long_usecase_at_60,
     test_ls_names_survives_broken_pipe,
+    test_use_cases_constant_is_40_and_sorted,
+    test_main_ls_usecases_prints_catalog,
     test_cli_argparse,
     test_install_completion_outputs_snippet,
   ]

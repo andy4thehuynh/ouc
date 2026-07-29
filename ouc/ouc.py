@@ -51,6 +51,52 @@ SUGGESTIONS: dict[str, str] = {
   "base": "Base model — fine-tune target",
 }
 
+# ponytail: fixed 40-item catalog, alphabetized for fzf browsing. Per-model
+# use-case lists (filtering by model category) is a v2 add — would need a
+# model→category mapping or a model_usecases table. This covers the 90% case.
+USE_CASES: list[str] = [
+  "API design",
+  "Brainstorming",
+  "Bug fixing",
+  "Code completion",
+  "Code explanation",
+  "Code generation",
+  "Code refactoring",
+  "Code review",
+  "Content generation",
+  "Conversational chat",
+  "Creative writing",
+  "Data analysis",
+  "Data extraction",
+  "Documentation generation",
+  "Editing / rewriting",
+  "Email drafting",
+  "Embeddings / retrieval",
+  "Fine-tuning / training base",
+  "Function calling / tool use",
+  "Grammar correction",
+  "Instruction following",
+  "Math / arithmetic",
+  "Named entity recognition",
+  "OCR / document parsing",
+  "Paraphrasing",
+  "Planning / task breakdown",
+  "Proofreading",
+  "Question answering",
+  "Reasoning / chain-of-thought",
+  "Regex generation",
+  "Report generation",
+  "Roleplay / persona",
+  "SQL generation",
+  "Sentiment analysis",
+  "Shell commands",
+  "Text classification",
+  "Text summarization",
+  "Text translation",
+  "Unit test generation",
+  "Vision / image understanding",
+]
+
 COMPLETION_SNIPPET = r'''# ouc completion — fzf picker when available, plain compgen fallback.
 # ponytail: call `fzf` directly instead of `_fzf_complete`, which only
 # fires on the `**` trigger. Direct fzf opens the picker on bare <TAB>
@@ -71,6 +117,16 @@ _ouc_complete() {
         COMPREPLY=( $(compgen -W "$models" -- "$cur") )
       fi ;;
     esac
+  elif [ "$COMP_CWORD" -eq 3 ] && [ "${COMP_WORDS[1]}" = "set" ]; then
+    local usecases
+    usecases=$(ouc ls --usecases 2>/dev/null)
+    if [ -n "$usecases" ] && type fzf &>/dev/null && [ -t /dev/tty ]; then
+      local picked
+      picked=$(printf '%s\n' $usecases | fzf --height=40% --reverse --query="$cur" --prompt="ouc set ${COMP_WORDS[2]}> " </dev/tty)
+      [ -n "$picked" ] && COMPREPLY=("$picked")
+    else
+      COMPREPLY=( $(compgen -W "$usecases" -- "$cur") )
+    fi
   fi
 }
 complete -F _ouc_complete -o nospace ouc
@@ -214,8 +270,9 @@ def build_parser() -> argparse.ArgumentParser:
   )
   sub = p.add_subparsers(dest="cmd")
 
-  p_ls = sub.add_parser("ls", help="list models with use cases (or --models for bare names)")
+  p_ls = sub.add_parser("ls", help="list models with use cases (--models or --usecases for bare lists)")
   p_ls.add_argument("--models", action="store_true", help="print model names only, one per line")
+  p_ls.add_argument("--usecases", action="store_true", help="print common use cases only, one per line")
 
   sub.add_parser("show", help="show a model's use case; auto-suggests if missing").add_argument(
     "model", nargs="?", default=None
@@ -249,6 +306,10 @@ def main(argv: list[str] | None = None) -> int:
       return 0
 
     if cmd == "ls":
+      if args.usecases:
+        for uc in USE_CASES:
+          print(uc)
+        return 0
       list_models(names_only=args.models)
       return 0
 
