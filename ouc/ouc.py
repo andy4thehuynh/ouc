@@ -51,23 +51,30 @@ SUGGESTIONS: dict[str, str] = {
   "base": "Base model — fine-tune target",
 }
 
-COMPLETION_SNIPPET = r'''# ouc completion — fzf when available, plain compgen fallback.
+COMPLETION_SNIPPET = r'''# ouc completion — fzf picker when available, plain compgen fallback.
+# ponytail: call `fzf` directly instead of `_fzf_complete`, which only
+# fires on the `**` trigger. Direct fzf opens the picker on bare <TAB>
+# and reads the TTY itself, so it works inside bash completion.
 _ouc_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
   if [ "$COMP_CWORD" -eq 1 ]; then
     COMPREPLY=( $(compgen -W "ls show set rm install-completion" -- "$cur") )
   elif [ "$COMP_CWORD" -eq 2 ]; then
     case "${COMP_WORDS[1]}" in ls|show|set|rm)
-      if type _fzf_complete &>/dev/null; then
-        _fzf_complete -- "$cur" < <(ouc ls --names)
+      local models
+      models=$(ouc ls --models 2>/dev/null)
+      if [ -n "$models" ] && type fzf &>/dev/null && [ -t /dev/tty ]; then
+        local picked
+        picked=$(printf '%s\n' $models | fzf --height=40% --reverse --query="$cur" --prompt="ouc ${COMP_WORDS[1]}> " </dev/tty)
+        [ -n "$picked" ] && COMPREPLY=("$picked")
       else
-        COMPREPLY=( $(compgen -W "$(ouc ls --names)" -- "$cur") )
+        COMPREPLY=( $(compgen -W "$models" -- "$cur") )
       fi ;;
     esac
   fi
 }
 complete -F _ouc_complete -o nospace ouc
-# Requires: eval "$(fzf --bash)" in .bashrc for the fzf picker UI.
+# Requires: fzf on PATH (sourced via key-bindings.bash or `fzf --bash` on >=0.48).
 '''
 
 
@@ -207,8 +214,8 @@ def build_parser() -> argparse.ArgumentParser:
   )
   sub = p.add_subparsers(dest="cmd")
 
-  p_ls = sub.add_parser("ls", help="list models with use cases (or --names for bare names)")
-  p_ls.add_argument("--names", action="store_true", help="print model names only, one per line")
+  p_ls = sub.add_parser("ls", help="list models with use cases (or --models for bare names)")
+  p_ls.add_argument("--models", action="store_true", help="print model names only, one per line")
 
   sub.add_parser("show", help="show a model's use case; auto-suggests if missing").add_argument(
     "model", nargs="?", default=None
@@ -226,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-  # ponytail: restore default SIGPIPE so `ouc ls --names | head` dies quietly
+  # ponytail: restore default SIGPIPE so `ouc ls --models | head` dies quietly
   # like C tools do, instead of a Python BrokenPipeError traceback. Recipe
   # straight from CPython docs. Covers all subcommands — completion under
   # fzf closes pipes early and without this ouc leaks a traceback.
@@ -242,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
       return 0
 
     if cmd == "ls":
-      list_models(names_only=args.names)
+      list_models(names_only=args.models)
       return 0
 
     if cmd == "show":

@@ -113,7 +113,7 @@ def test_ls_names(capsys=None) -> None:
       "gemma4:31b-cloud\n"
       "glm-5.2:cloud\n"
       "qwen3-coder:480b-cloud\n"
-    ), f"ls --names output: {out!r}"
+    ), f"ls --models output: {out!r}"
   finally:
     ouc.ollama_ls_raw = orig
 
@@ -193,8 +193,8 @@ def test_ls_wraps_long_usecase_at_60() -> None:
 
 def test_cli_argparse() -> None:
   p = ouc.build_parser()
-  a = p.parse_args(["ls", "--names"])
-  assert a.cmd == "ls" and a.names is True
+  a = p.parse_args(["ls", "--models"])
+  assert a.cmd == "ls" and a.models is True
   a = p.parse_args(["set", "m1", "some", "use", "case"])
   assert a.cmd == "set" and a.model == "m1" and a.text == ["some", "use", "case"]
   a = p.parse_args(["rm", "m1"])
@@ -219,14 +219,14 @@ def test_install_completion_outputs_snippet() -> None:
   out = buf.getvalue()
   assert "_ouc_complete" in out
   assert "complete -F _ouc_complete" in out
-  assert "ouc ls --names" in out
+  assert "ouc ls --models" in out
 
 
 def test_ls_names_survives_broken_pipe() -> None:
-  """`ouc ls --names | head -0` (closes pipe early) must not leak a traceback."""
+  """`ouc ls --models | head -0` (closes pipe early) must not leak a traceback."""
   import subprocess
   r = subprocess.run(
-    "python -m ouc.ouc ls --names | head -0",
+    "python -m ouc.ouc ls --models | head -0",
     shell=True, capture_output=True, text=True, check=False,
     cwd=str(Path(__file__).parent.parent),
   )

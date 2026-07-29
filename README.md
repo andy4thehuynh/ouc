@@ -15,7 +15,7 @@ pip install -e .
 |---|---|
 | `ouc` | enhanced `ollama ls` + USECASE column |
 | `ouc ls` | same as above |
-| `ouc ls --names` | bare model names (for completion/scripts) |
+| `ouc ls --models` | bare model names (for completion/scripts) |
 | `ouc show <model>` | print use case; auto-suggests if missing |
 | `ouc set <model> <text...>` | set/overwrite use case |
 | `ouc rm <model>` | remove use case (idempotent) |
