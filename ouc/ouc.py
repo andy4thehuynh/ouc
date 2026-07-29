@@ -1,0 +1,238 @@
+"""ouc — ollama use-case CLI.
+
+Wraps `ollama ls` and adds a user-maintained USECASE column via CRUD.
+Local-only. Stdlib only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+DB_PATH = Path(os.environ.get("OUC_DB", Path.home() / ".local/share/ouc/usecases.db"))
+
+# ponytail: keyword dict, O(fragments) scan. Swap for a smarter matcher
+# (embeddings, LLM call) if suggestions miss.
+SUGGESTIONS: dict[str, str] = {
+  "coder": "Code generation",
+  "code": "Code generation",
+  "instruct": "Instruction following",
+  "chat": "Conversational chat",
+  "vision": "Vision / multimodal",
+  "embed": "Embeddings",
+  "cloud": "Cloud-hosted",
+  "mini": "Lightweight / fast",
+  "base": "Base model — fine-tune target",
+}
+
+COMPLETION_SNIPPET = r'''# ouc completion — fzf when available, plain compgen fallback.
+_ouc_complete() {
+  local cur="${COMP_WORDS[COMP_CWORD]}"
+  if [ "$COMP_CWORD" -eq 1 ]; then
+    COMPREPLY=( $(compgen -W "ls show set rm install-completion" -- "$cur") )
+  elif [ "$COMP_CWORD" -eq 2 ]; then
+    case "${COMP_WORDS[1]}" in ls|show|set|rm)
+      if type _fzf_complete &>/dev/null; then
+        _fzf_complete -- "$cur" < <(ouc ls --names)
+      else
+        COMPREPLY=( $(compgen -W "$(ouc ls --names)" -- "$cur") )
+      fi ;;
+    esac
+  fi
+}
+complete -F _ouc_complete -o nospace ouc
+# Requires: eval "$(fzf --bash)" in .bashrc for the fzf picker UI.
+'''
+
+
+def db_connect() -> sqlite3.Connection:
+  DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+  conn = sqlite3.connect(DB_PATH)
+  conn.execute(
+    "CREATE TABLE IF NOT EXISTS usecases("
+    "model_name TEXT PRIMARY KEY, usecase TEXT NOT NULL)"
+  )
+  conn.commit()
+  return conn
+
+
+def ollama_ls_raw() -> str:
+  """Return raw `ollama ls` stdout. Exit 1 if ollama is missing/fails."""
+  try:
+    r = subprocess.run(
+      ["ollama", "ls"], capture_output=True, text=True, check=True
+    )
+    return r.stdout
+  except FileNotFoundError:
+    print("ouc: ollama binary not found on PATH", file=sys.stderr)
+    sys.exit(1)
+  except subprocess.CalledProcessError as e:
+    print(f"ouc: ollama ls failed: {e.stderr.strip()}", file=sys.stderr)
+    sys.exit(1)
+
+
+def parse_models(raw: str) -> list[str]:
+  """Parse `ollama ls` table → list of model names (col 0, skip header)."""
+  lines = [ln for ln in raw.splitlines() if ln.strip()]
+  if not lines:
+    return []
+  # First line is the header (NAME ID SIZE MODIFIED).
+  names: list[str] = []
+  for ln in lines[1:]:
+    parts = ln.split()
+    if parts:
+      names.append(parts[0])
+  return names
+
+
+def list_models(names_only: bool = False) -> None:
+  raw = ollama_ls_raw()
+  names = parse_models(raw)
+  if names_only:
+    for n in names:
+      print(n)
+    return
+  # Enhanced table: NAME + USECASE only. Drop ID/SIZE/MODIFIED — ponytail:
+  # user wants models + use cases, the rest is noise from `ollama ls`.
+  conn = db_connect()
+  tags = dict(conn.execute("SELECT model_name, usecase FROM usecases").fetchall())
+  conn.close()
+  if not names:
+    return
+  name_w = max(len(n) for n in names + ["NAME"])
+  use_w = max((len(t) for t in tags.values()), default=0)
+  use_w = max(use_w, len("USECASE"))
+  print(f"{'NAME':<{name_w}}  {'USECASE'}")
+  for name in names:
+    tag = tags.get(name, "-")
+    print(f"{name:<{name_w}}  {tag}")
+
+
+def show_usecase(model: str) -> None:
+  conn = db_connect()
+  row = conn.execute(
+    "SELECT usecase FROM usecases WHERE model_name=?", (model,)
+  ).fetchone()
+  conn.close()
+  if row:
+    print(row[0])
+    return
+  # No stored tag — auto-suggest from name fragments and prompt.
+  suggestion = suggest(model)
+  if suggestion:
+    prompt = f"Use case [Enter to accept '{suggestion}', or type your own]: "
+  else:
+    prompt = "Use case (type one, or blank to skip): "
+  try:
+    typed = input(prompt).strip()
+  except EOFError:
+    return
+  if typed:
+    save_usecase(model, typed)
+    print(f"saved: {model} -> {typed}")
+  elif suggestion:
+    save_usecase(model, suggestion)
+    print(f"saved: {model} -> {suggestion}")
+  else:
+    print("no use case saved")
+
+
+def suggest(model: str) -> str | None:
+  low = model.lower()
+  for frag, label in SUGGESTIONS.items():
+    if frag in low:
+      return label
+  return None
+
+
+def save_usecase(model: str, text: str) -> None:
+  conn = db_connect()
+  conn.execute(
+    "INSERT INTO usecases(model_name, usecase) VALUES(?, ?) "
+    "ON CONFLICT(model_name) DO UPDATE SET usecase=excluded.usecase",
+    (model, text),
+  )
+  conn.commit()
+  conn.close()
+
+
+def rm_usecase(model: str) -> None:
+  conn = db_connect()
+  conn.execute("DELETE FROM usecases WHERE model_name=?", (model,))
+  conn.commit()
+  conn.close()
+  # ponytail: silent no-op on missing — rm idempotency beats error noise.
+
+
+def install_completion() -> None:
+  print(COMPLETION_SNIPPET)
+
+
+def build_parser() -> argparse.ArgumentParser:
+  p = argparse.ArgumentParser(
+    prog="ouc",
+    description="ollama use-case CLI — `ollama ls` + user-maintained use cases.",
+  )
+  sub = p.add_subparsers(dest="cmd")
+
+  p_ls = sub.add_parser("ls", help="list models with use cases (or --names for bare names)")
+  p_ls.add_argument("--names", action="store_true", help="print model names only, one per line")
+
+  sub.add_parser("show", help="show a model's use case; auto-suggests if missing").add_argument(
+    "model", nargs="?", default=None
+  )
+
+  p_set = sub.add_parser("set", help="set a model's use case (upsert)")
+  p_set.add_argument("model")
+  p_set.add_argument("text", nargs="+", help="use-case text (joined with spaces)")
+
+  p_rm = sub.add_parser("rm", help="remove a model's use case (idempotent)")
+  p_rm.add_argument("model")
+
+  sub.add_parser("install-completion", help="print bash+fzf completion snippet")
+  return p
+
+
+def main(argv: list[str] | None = None) -> int:
+  parser = build_parser()
+  args = parser.parse_args(argv)
+  cmd = args.cmd
+
+  if cmd is None:
+    # No-arg form = enhanced listing (alias of `ouc ls`).
+    list_models(names_only=False)
+    return 0
+
+  if cmd == "ls":
+    list_models(names_only=args.names)
+    return 0
+
+  if cmd == "show":
+    if not args.model:
+      parser.error("show requires a model name")
+    show_usecase(args.model)
+    return 0
+
+  if cmd == "set":
+    save_usecase(args.model, " ".join(args.text))
+    print(f"saved: {args.model} -> {' '.join(args.text)}")
+    return 0
+
+  if cmd == "rm":
+    rm_usecase(args.model)
+    return 0
+
+  if cmd == "install-completion":
+    install_completion()
+    return 0
+
+  parser.print_help()
+  return 0
+
+
+if __name__ == "__main__":
+  sys.exit(main())

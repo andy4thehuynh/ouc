@@ -1,0 +1,17 @@
+[project]
+name = "ouc"
+version = "0.1.0"
+description = "ollama use-case CLI — `ollama ls` + user-maintained use cases"
+requires-python = ">=3.10"
+authors = [{ name = "alh" }]
+dependencies = []
+
+[project.scripts]
+ouc = "ouc.ouc:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["ouc"]
