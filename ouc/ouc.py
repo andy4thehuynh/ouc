@@ -99,8 +99,23 @@ USE_CASES: list[str] = [
 
 COMPLETION_SNIPPET = r'''# ouc completion — fzf picker when available, plain compgen fallback.
 # ponytail: call `fzf` directly instead of `_fzf_complete`, which only
-# fires on the `**` trigger. Direct fzf opens the picker on bare <TAB>
-# and reads the TTY itself, so it works inside bash completion.
+# fires on the `**` trigger. Direct fzf opens the picker on bare <TAB>.
+#
+# Three fixes that make fzf-inside-completion actually work:
+#   1. COMP_WORDBREAKS strips ':' at SOURCE TIME (not in the function —
+#      bash tokenizes COMP_WORDS before calling us, so a local inside
+#      the function is too late). Model names like gemma4:31b-cloud stay
+#      whole; COMP_CWORD advances 2->3 correctly so the use-case branch
+#      fires. Global change to the shell session; safe in practice.
+#   2. bind '\e[0n' -> redraw-current-line once at source time, then
+#      printf '\e[5n' after each fzf pick. fzf trashes the prompt on
+#      exit; \e[5n asks the terminal for a status response (\e[0n),
+#      which readline catches and redraws. Replicates what fzf's own
+#      completion file does.
+#   3. No </dev/tty redirect — fzf opens /dev/tty itself for key input;
+#      redirecting stdin clobbers the piped list and fzf falls back to
+#      $FZF_DEFAULT_COMMAND (fd), which fails.
+COMP_WORDBREAKS=${COMP_WORDBREAKS//:}
 _ouc_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
   if [ "$COMP_CWORD" -eq 1 ]; then
@@ -109,10 +124,11 @@ _ouc_complete() {
     case "${COMP_WORDS[1]}" in ls|show|set|rm)
       local models
       models=$(ouc ls --models 2>/dev/null)
-      if [ -n "$models" ] && type fzf &>/dev/null && [ -t /dev/tty ]; then
+      if [ -n "$models" ] && type fzf &>/dev/null; then
         local picked
-        picked=$(printf '%s\n' $models | fzf --height=40% --reverse --query="$cur" --prompt="ouc ${COMP_WORDS[1]}> " </dev/tty)
+        picked=$(printf '%s\n' "$models" | fzf --height=40% --reverse --query="$cur" --prompt="ouc ${COMP_WORDS[1]}> ")
         [ -n "$picked" ] && COMPREPLY=("$picked")
+        printf '\e[5n'
       else
         COMPREPLY=( $(compgen -W "$models" -- "$cur") )
       fi ;;
@@ -120,15 +136,17 @@ _ouc_complete() {
   elif [ "$COMP_CWORD" -eq 3 ] && [ "${COMP_WORDS[1]}" = "set" ]; then
     local usecases
     usecases=$(ouc ls --usecases 2>/dev/null)
-    if [ -n "$usecases" ] && type fzf &>/dev/null && [ -t /dev/tty ]; then
+    if [ -n "$usecases" ] && type fzf &>/dev/null; then
       local picked
-      picked=$(printf '%s\n' $usecases | fzf --height=40% --reverse --query="$cur" --prompt="ouc set ${COMP_WORDS[2]}> " </dev/tty)
+      picked=$(printf '%s\n' "$usecases" | fzf --height=40% --reverse --query="$cur" --prompt="ouc set ${COMP_WORDS[2]}> ")
       [ -n "$picked" ] && COMPREPLY=("$picked")
+      printf '\e[5n'
     else
       COMPREPLY=( $(compgen -W "$usecases" -- "$cur") )
     fi
   fi
 }
+bind '"\e[0n": redraw-current-line' 2>/dev/null
 complete -F _ouc_complete ouc
 # Requires: fzf on PATH (sourced via key-bindings.bash or `fzf --bash` on >=0.48).
 '''
