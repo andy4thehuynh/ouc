@@ -129,7 +129,7 @@ _ouc_complete() {
     fi
   fi
 }
-complete -F _ouc_complete -o nospace ouc
+complete -F _ouc_complete ouc
 # Requires: fzf on PATH (sourced via key-bindings.bash or `fzf --bash` on >=0.48).
 '''
 
